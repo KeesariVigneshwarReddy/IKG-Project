@@ -87,7 +87,7 @@ for sentence in sentences:
 triples
 """
 
-df1, df2, df3 = pd.read_csv('data/collected.csv'), pd.read_csv('data/groundtruth.csv'), pd.read_csv('data/seed.csv')
+df1, df2, df3 = pd.read_csv('group1/collected.csv'), pd.read_csv('group1/groundtruth.csv'), pd.read_csv('group1/seed.csv')
 df = pd.concat([df1, df2, df3], axis=0)
 
 print('-'*50)
