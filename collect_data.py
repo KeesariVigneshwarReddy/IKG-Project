@@ -1,3 +1,4 @@
+import argparse
 import os
 import json
 import requests
@@ -11,12 +12,22 @@ from rich.prompt import Prompt
 load_dotenv()
 console = Console()
 
-url = "https://api.twitterapi.io/twitter/tweet/advanced_search"
-headers = {"X-API-Key": os.getenv("API_KEY")}
+parser = argparse.ArgumentParser(description="Collect papers for the knowledge graph")
+parser.add_argument("--blipbird", action="store_true",
+                    help="Use BLIPBIRD_API_KEY. Each page is billed per returned post.")
+args = parser.parse_args()
+host = "api.blipbird.com" if args.blipbird else "api.twitterapi.io"
+key_name = "BLIPBIRD_API_KEY" if args.blipbird else "API_KEY"
+key = os.getenv(key_name, "").strip()
+if not key:
+    parser.error(f"Set {key_name} before collecting posts")
+url = f"https://{host}/twitter/tweet/advanced_search"
+headers = {"X-API-Key": key}
 query = "\"diffusion\" OR \"image generation\" OR \"text to image\" lang:en from:HuggingPapers"
 cursor = ""
 count = 1
 rows = []
+seen_cursors = set()
 
 while True:
 
@@ -28,17 +39,12 @@ while True:
         "cursor": cursor
     }
 
-    response = requests.get(url, headers=headers, params=params)
-
+    response = requests.get(url, headers=headers, params=params, timeout=30, allow_redirects=False)
     if response.status_code != 200:
-        console.print(f"[bold red]Error {response.status_code}: {response.text}[/bold red]")
-        break
-
-    try:
-        data = response.json()
-    except Exception as e:
-        console.print(f"[bold red]Failed to parse JSON: {e}[/bold red]")
-        break
+        raise SystemExit(f"Search failed (HTTP {response.status_code}). CSV unchanged.")
+    data = response.json()
+    if not isinstance(data, dict) or not isinstance(data.get("tweets"), list):
+        raise SystemExit("Unexpected search response. CSV unchanged.")
 
     for t in data.get("tweets", []):
         hashtags = [h["text"] for h in t.get("entities", {}).get("hashtags", [])]
@@ -62,17 +68,18 @@ while True:
 
     count += 1
 
-    if data.get('has_next_page'):
-        cursor = data.get('next_cursor')
-        console.print(f"[bold magenta]Next cursor:[/bold magenta] [cyan]{cursor[:10]}...{cursor[-10:]}[/cyan]")
-    else:
-        console.print("[bold green]No more pages available.[/bold green]")
+    if not data.get("has_next_page"):
+        break
+    cursor = data.get("next_cursor")
+    if not cursor or cursor in seen_cursors:
+        raise SystemExit("Search cursor did not advance. CSV unchanged.")
+    seen_cursors.add(cursor)
+    if Prompt.ask("Fetch another page?", choices=["yes", "no"], default="no") != "yes":
         break
 
-    status = Prompt.ask("Continue with next round?", choices=["yes", "no"], default="default: no")
-    if status.lower() == 'no':
-        break
+if not rows:
+    raise SystemExit("No posts found. CSV unchanged.")
 
 df = pd.DataFrame(rows)
 df.to_csv("response2.csv", index=False, encoding="utf-8")
-console.rule("[bold green] Data saved to response2_final.csv [/bold green]")
+console.rule("[bold green] Data saved to response2.csv [/bold green]")
